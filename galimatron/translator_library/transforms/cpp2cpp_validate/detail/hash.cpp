@@ -113,6 +113,47 @@ indices_t cpp2cpp_validate_t::hash_force_indexes() const
     return forced;
 }
 
+// a deleted declaration is left out
+//
+std::vector<cpp2cpp_validate_t::stored_declaration_t> cpp2cpp_validate_t::declarations_of_hashed_version(
+    const index_t index
+) const
+{
+    auto declarations = lookup_join(
+        every_row(),
+        [&](const aggregate_versions_t& aggregate)
+        {
+            return
+                language_part_.versions().try_stored(aggregate.vd, index)
+                .and_then([](const state::holder::version_container::container_t::stored_t& stored)
+                {
+                    return stored.has_declaration && !is_deleted(stored.status)
+                        ? std::optional{ stored }
+                        : std::nullopt
+                        ;
+                })
+                ;
+        },
+        [](const aggregate_versions_t& aggregate, const auto& stored)
+        {
+            return stored_declaration_t{
+                .aggregate = &aggregate,
+                .stored = stored
+            };
+        }
+    );
+
+    const bool any_stored = std::ranges::any_of(declarations, [](const stored_declaration_t& item)
+    {
+        return item.stored.hash.has_value();
+    });
+    if (!any_stored)
+    {
+        return {};
+    }
+    return declarations;
+}
+
 // the stored hash of a version declaration matches the one computed
 // the same way as wizard create hash
 // - a deleted declaration is left out
@@ -146,41 +187,34 @@ bool cpp2cpp_validate_t::is_version_hashes_match()
         {
             continue;
         }
-        std::vector<row_t> rows;
-
-        for (const auto& aggregate : every_row())
-        {
-            const auto stored_declaration = language_part_.versions().try_stored(aggregate.vd, index);
-            if (!stored_declaration || !stored_declaration->has_declaration || is_deleted(stored_declaration->status))
-            {
-                continue;
-            }
-
-            rows.push_back({
-                .is_root = aggregate.is_root,
-                .name = aggregate.name,
-                .content_hash = content_hash::important_tags_hash(
-                    graph,
-                    language_part_.versions().try_definition(aggregate.vd, index)
-                ),
-                .stored = stored_declaration->hash
-            });
-        }
-
-        const bool any_stored = std::ranges::any_of(rows, [](const row_t& row)
-        {
-            return row.stored.has_value();
-        });
-        if (!any_stored)
+        const auto declarations_of_version = declarations_of_hashed_version(index);
+        if (declarations_of_version.empty())
         {
             continue;
         }
 
-        std::vector<std::string> hashes;
-        for (const auto& row : rows)
-        {
-            hashes.push_back(row.content_hash);
-        }
+        const auto rows =
+            declarations_of_version
+            | ranges::views::transform([&](const stored_declaration_t& item)
+            {
+                return row_t{
+                    .is_root = item.aggregate->is_root,
+                    .name = item.aggregate->name,
+                    .content_hash = content_hash::important_tags_hash(
+                        graph,
+                        language_part_.versions().try_definition(item.aggregate->vd, index)
+                    ),
+                    .stored = item.stored.hash
+                };
+            })
+            | ranges::to_vector
+            ;
+
+        const auto hashes =
+            rows
+            | ranges::views::transform([](const row_t& row){ return row.content_hash; })
+            | ranges::to<std::vector<std::string>>()
+            ;
         const auto root_hash = content_hash::hash_of_hashes(hashes);
 
         strings_t aggregate_names;
@@ -271,35 +305,28 @@ bool cpp2cpp_validate_t::is_version_hashes_present()
         {
             continue;
         }
-        std::vector<presence_t> rows;
-
-        for (const auto& aggregate : every_row())
-        {
-            const auto stored_declaration = language_part_.versions().try_stored(aggregate.vd, index);
-            if (!stored_declaration || !stored_declaration->has_declaration || is_deleted(stored_declaration->status))
-            {
-                continue;
-            }
-
-            index_t aggregate_index = 0;
-            if (!aggregate.is_root)
-            {
-                aggregate_index = std::get<state::aggregate_t>(graph[aggregate.vd].entity).index;
-            }
-
-            rows.push_back({
-                .is_root = aggregate.is_root,
-                .aggregate_index = aggregate_index,
-                .name = aggregate.name,
-                .stored = stored_declaration->hash.has_value()
-            });
-        }
-
-        const bool any_stored = std::ranges::any_of(rows, &presence_t::stored);
-        if (!any_stored)
+        const auto declarations_of_version = declarations_of_hashed_version(index);
+        if (declarations_of_version.empty())
         {
             continue;
         }
+
+        auto rows =
+            declarations_of_version
+            | ranges::views::transform([&](const stored_declaration_t& item)
+            {
+                const auto& aggregate = *item.aggregate;
+                return presence_t{
+                    .is_root = aggregate.is_root,
+                    .aggregate_index = aggregate.is_root
+                        ? index_t{ 0 }
+                        : std::get<state::aggregate_t>(graph[aggregate.vd].entity).index,
+                    .name = aggregate.name,
+                    .stored = item.stored.hash.has_value()
+                };
+            })
+            | ranges::to_vector
+            ;
 
         rows |= ranges::actions::sort([](const presence_t& lhs, const presence_t& rhs)
         {

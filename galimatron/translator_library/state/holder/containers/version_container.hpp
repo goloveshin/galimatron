@@ -4,6 +4,9 @@
 #include "galimatron/translator_library/state/forward.hpp"
 #include "galimatron/translator_library/state/holder/vertex_shift.hpp"
 
+// global
+#include "global/common_library/utils.hpp"
+
 
 // aggregate version: declaration and definition by number
 namespace galimatron::translator::state::holder::version_container
@@ -540,19 +543,18 @@ public:
     //
     index_ot last_hashed_index(const vertex_descriptor_t vd_aggregate) const
     {
-        index_ot last;
-        for (const auto& record : try_find_range_by_aggregate(vd_aggregate))
+        const auto rows = try_find_range_by_aggregate(vd_aggregate);
+        auto hashed =
+            rows
+            | ranges::views::filter([](const detail::record_t& record)
+            {
+                return record.vd_declaration && record.hash;
+            })
+            ;
+        return max_of(hashed, [](const detail::record_t& record)
         {
-            if (!record.vd_declaration || !record.hash)
-            {
-                continue;
-            }
-            if (!last || record.version_index > *last)
-            {
-                last = record.version_index;
-            }
-        }
-        return last;
+            return record.version_index;
+        });
     }
 
     void set_declaration_fields(
@@ -648,6 +650,48 @@ public:
             anonymous_.equal_range_by<detail::by_anonymous_aggregate_and_order>(
                 boost::make_tuple(vd_aggregate)
             )
+            | ranges::to_vector
+            ;
+    }
+
+    // the body vertices of one numbered version: the anonymous bodies it owns, in body order,
+    // then its own body. a version with no body gives none
+    //
+    vertex_descriptors_vector_t bodies_of_version(
+        const vertex_descriptor_t vd_aggregate,
+        const index_t version_index
+    ) const
+    {
+        const auto anonymous_rows = anonymous_owned_by(vd_aggregate, version_index);
+        auto bodies =
+            anonymous_rows
+            | ranges::views::transform([](const anonymous_t& anonymous)
+            {
+                return anonymous.vd_definition;
+            })
+            | ranges::to_vector
+            ;
+        if (const auto vd = try_definition(vd_aggregate, version_index))
+        {
+            bodies.push_back(*vd);
+        }
+        return bodies;
+    }
+
+    // the bodies of the listed versions, version after version, as bodies_of_version gives them
+    //
+    vertex_descriptors_vector_t bodies_of_versions(
+        const vertex_descriptor_t vd_aggregate,
+        const indices_t& version_indices
+    ) const
+    {
+        return
+            version_indices
+            | ranges::views::transform([&](const index_t version_index)
+            {
+                return bodies_of_version(vd_aggregate, version_index);
+            })
+            | ranges::views::join
             | ranges::to_vector
             ;
     }
@@ -786,17 +830,7 @@ private:
     template <typename HasOrder>
     index_t next_order(const vertex_descriptor_t vd_aggregate, HasOrder has_order) const
     {
-        index_t count = 0;
-
-        for (const auto& record : try_find_range_by_aggregate(vd_aggregate))
-        {
-            if (has_order(record))
-            {
-                ++count;
-            }
-        }
-
-        return count;
+        return static_cast<index_t>(ranges::count_if(try_find_range_by_aggregate(vd_aggregate), has_order));
     }
 
 };

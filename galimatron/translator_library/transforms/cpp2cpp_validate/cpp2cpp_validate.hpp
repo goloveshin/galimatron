@@ -466,6 +466,20 @@ private:
     std::string join_root_chunk_paths(bool filename_only) const;
     std::string join_declaration_statuses(const aggregate_versions_t&) const;
 
+    // what one aggregate stores for one version
+    //
+    struct stored_declaration_t
+    {
+        const aggregate_versions_t* aggregate = nullptr;
+        state::holder::version_container::container_t::stored_t stored;
+    };
+
+    // the declarations that stand in this version, one per aggregate that has not deleted it,
+    // in row order. empty when no declaration of this version stores a hash:
+    // such a version is not checked for its hashes
+    //
+    std::vector<stored_declaration_t> declarations_of_hashed_version(index_t) const;
+
     const state::holder::language_part_t& language_part_;
     validate_memo_t& memo_;
     // a LAZY object adds rows while the checks read it

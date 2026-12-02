@@ -27,6 +27,7 @@ Every dependency is under a permissive license: the Boost license, MIT, BSD, Apa
 | | [magic_enum](https://github.com/Neargye/magic_enum) | MIT | names of enumerations |
 | <img src="art/third_party/logme.png" width="48" alt="logme"> | [logme](https://github.com/efmsoft/logme) | Apache-2.0 | logging |
 | | [JsonCpp](https://github.com/open-source-parsers/jsoncpp) 1.9.6 | MIT or public domain | reading the JSON of the logging configuration (inside logme) |
-| | [leaf_spy](https://github.com/goloveshin/leaf_spy) | BSL-1.0 | reading Boost.LEAF errors |
-| | [multi_index_lookup](https://github.com/goloveshin/multi_index_lookup) | BSL-1.0 | lookup over containers |
 | <img src="art/third_party/doctest.svg" width="64" alt="doctest"> | [doctest](https://github.com/doctest/doctest) | MIT | the tests only, not in the installers |
+| <img src="art/galimatron.png" width="48" alt="Galimatron"> | [leaf_spy](https://github.com/goloveshin/leaf_spy) | BSL-1.0 | reading Boost.LEAF errors |
+| <img src="art/galimatron.png" width="48" alt="Galimatron"> | [multi_index_lookup](https://github.com/goloveshin/multi_index_lookup) | BSL-1.0 | lookup over containers |
+| <img src="art/galimatron.png" width="48" alt="Galimatron"> | [virtual_filesystem](https://github.com/goloveshin/virtual_filesystem) | BSL-1.0 | reading and writing files and directories |

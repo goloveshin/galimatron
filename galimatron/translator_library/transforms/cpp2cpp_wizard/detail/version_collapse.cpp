@@ -130,33 +130,22 @@ const label_static_t* walk_latest_label_static(
 )
 {
     const label_static_t* found = nullptr;
-    auto consider = [&](const vertex_descriptor_t vd_body)
-    {
-        for (const auto vd_child : subrange(boost::adjacent_vertices(vd_body, state.graph())))
-        {
-            const auto* label = std::get_if<label_statement_t>(&state.graph()[vd_child].entity);
-            if (!label || label->name != name)
-            {
-                continue;
-            }
-            if (const auto* body = naming_body_of(state, vd_child))
-            {
-                found = body;
-            }
-        }
-    };
-
     for (const auto& record : state.aggregates())
     {
-        for (const auto& declaration : state.versions().declarations_in_order(record.vd))
+        const auto indices = state.versions().declaration_indices(record.vd);
+        for (const auto vd_body : state.versions().bodies_of_versions(record.vd, indices))
         {
-            for (const auto& anonymous : state.versions().anonymous_owned_by(record.vd, declaration.index))
+            for (const auto vd_child : subrange(boost::adjacent_vertices(vd_body, state.graph())))
             {
-                consider(anonymous.vd_definition);
-            }
-            if (const auto vd = state.versions().try_definition(record.vd, declaration.index))
-            {
-                consider(*vd);
+                const auto* label = std::get_if<label_statement_t>(&state.graph()[vd_child].entity);
+                if (!label || label->name != name)
+                {
+                    continue;
+                }
+                if (const auto* body = naming_body_of(state, vd_child))
+                {
+                    found = body;
+                }
             }
         }
     }
@@ -288,12 +277,47 @@ std::optional<collapse_key_t> collapse_key(
     }
 }
 
-struct kept_statement_t
+// a version operation is not parked
+//
+bool is_version_operation(
+    const holder::language_part_t& state,
+    const vertex_descriptor_t vd
+)
 {
-    vertex_descriptor_t vd = vertex_descriptor_not_present;
-    // a later statement of the same name took its place
-    bool is_hidden = false;
-};
+    const auto* operation = std::get_if<operation_statement_t>(&state.graph()[vd].entity);
+    return operation && operation->is_version;
+}
+
+// the direct statements of these bodies, in body order, without a version operation.
+// a body that is only a version delete gives none
+//
+vertex_descriptors_vector_t parkable_statements(
+    const holder::language_part_t& state,
+    const vertex_descriptors_vector_t& sources
+)
+{
+    const auto bodies =
+        sources
+        | ranges::views::filter([&](const vertex_descriptor_t vd_source)
+        {
+            return !body_is_only_version_delete(state, vd_source);
+        })
+        | ranges::to_vector
+        ;
+    return
+        bodies
+        | ranges::views::transform([&](const vertex_descriptor_t vd_body)
+        {
+            return subrange(boost::adjacent_vertices(vd_body, state.graph()));
+        })
+        | ranges::views::join
+        | ranges::views::filter([&](const vertex_descriptor_t vd_child)
+        {
+            return !is_version_operation(state, vd_child);
+        })
+        | ranges::to_vector
+        ;
+}
 
 // the last statement of each name, in the order that last statement was written.
 // a later statement hides the earlier one. a statement with no name stays
@@ -304,44 +328,13 @@ vertex_descriptors_vector_t last_variants(
 )
 {
     label_cache_t labels;
-    std::vector<kept_statement_t> kept;
-    std::unordered_map<collapse_key_t, std::size_t, collapse_key_hash_t> latest;
-    for (const auto vd_source : sources)
-    {
-        if (body_is_only_version_delete(state, vd_source))
+    return group_by_last<collapse_key_t, collapse_key_hash_t>(
+        parkable_statements(state, sources),
+        [&](const vertex_descriptor_t vd)
         {
-            continue;
+            return collapse_key(state, vd, labels);
         }
-        for (const auto vd_child : subrange(boost::adjacent_vertices(vd_source, state.graph())))
-        {
-            const auto& entity = state.graph()[vd_child].entity;
-            if (const auto* operation = std::get_if<operation_statement_t>(&entity))
-            {
-                if (operation->is_version)
-                {
-                    continue;
-                }
-            }
-            if (const auto key = collapse_key(state, vd_child, labels))
-            {
-                if (const auto earlier = latest.find(*key); earlier != latest.end())
-                {
-                    kept[earlier->second].is_hidden = true;
-                }
-                latest.insert_or_assign(*key, kept.size());
-            }
-            kept.push_back({
-                .vd = vd_child
-            });
-        }
-    }
-
-    return
-        kept
-        | ranges::views::filter([](const kept_statement_t& statement){ return !statement.is_hidden; })
-        | ranges::views::transform([](const kept_statement_t& statement){ return statement.vd; })
-        | ranges::to_vector
-        ;
+    );
 }
 
 void mark_declaration_deleted(
@@ -396,18 +389,11 @@ void collapse_one_aggregate(
     const bool opens_a_version
 )
 {
-    vertex_descriptors_vector_t sources;
-    for (index_t index = first; index <= last; ++index)
-    {
-        for (const auto& anonymous : state.versions().anonymous_owned_by(vd_aggregate, index))
-        {
-            sources.push_back(anonymous.vd_definition);
-        }
-        if (const auto vd = state.versions().try_definition(vd_aggregate, index))
-        {
-            sources.push_back(*vd);
-        }
-    }
+    const auto range_indices =
+        ranges::views::iota(first, last + 1)
+        | ranges::to<indices_t>()
+        ;
+    const auto sources = state.versions().bodies_of_versions(vd_aggregate, range_indices);
 
     vertex_descriptor_ot vd_park;
     vertex_descriptor_ot vd_owner;
